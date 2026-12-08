@@ -39,29 +39,33 @@ public class ApprovalProcessManager extends org.colorcoding.ibas.bobas.approval.
 	@Override
 	public IApprovalRequest loadProcessData(IApprovalData approvalData) throws ApprovalException {
 		ICriteria criteria = new Criteria();
-		criteria.setResultCount(1);
 		ICondition condition = criteria.getConditions().create();
 		condition.setAlias(ApprovalRequest.PROPERTY_BOKEYS);
 		condition.setValue(approvalData.getIdentifiers());
-		condition = criteria.getConditions().create();
-		condition.setAlias(ApprovalRequest.PROPERTY_ACTIVATED.getName());
-		condition.setValue(emYesNo.YES);
-		ISort sort = criteria.getSorts().create();
-		sort.setAlias(ApprovalRequest.PROPERTY_OBJECTKEY);
-		sort.setSortType(SortType.DESCENDING);
+		// 先确定最后一轮请求，再判断是否激活，避免退回后取到历史请求。
 		// 先在缓存中查询
 		if (this.getTransaction() instanceof DbTransaction) {
 			DbTransaction transaction = (DbTransaction) this.getTransaction();
 			try {
 				IApprovalRequest[] datas = transaction.fetchInCache(IApprovalRequest.class, criteria);
-				if (datas.length > 0) {
-					return datas[0];
+				IApprovalRequest latest = null;
+				for (IApprovalRequest data : datas) {
+					if (latest == null || data.getObjectKey() > latest.getObjectKey()) {
+						latest = data;
+					}
+				}
+				if (latest != null) {
+					return latest.getActivated() == emYesNo.YES ? latest : null;
 				}
 			} catch (Exception e) {
 				throw new ApprovalException(e);
 			}
 		}
 		// 未找到则数据库查询
+		criteria.setResultCount(1);
+		ISort sort = criteria.getSorts().create();
+		sort.setAlias(ApprovalRequest.PROPERTY_OBJECTKEY);
+		sort.setSortType(SortType.DESCENDING);
 		try (BORepositoryApprovalProcess boRepository = new BORepositoryApprovalProcess()) {
 			boRepository.setTransaction(this.getTransaction());
 			boRepository.setUserToken(OrganizationFactory.SYSTEM_USER.getToken());
@@ -69,7 +73,8 @@ public class ApprovalProcessManager extends org.colorcoding.ibas.bobas.approval.
 			if (operationResult.getError() != null) {
 				throw operationResult.getError();
 			}
-			return operationResult.getResultObjects().firstOrDefault();
+			IApprovalRequest latest = operationResult.getResultObjects().firstOrDefault();
+			return latest != null && latest.getActivated() == emYesNo.YES ? latest : null;
 		} catch (Exception e) {
 			throw new ApprovalException(e);
 		}
