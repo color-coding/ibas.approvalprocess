@@ -1,5 +1,9 @@
 package org.colorcoding.ibas.bobas.approval.test.initial;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+
 import org.colorcoding.ibas.approvalprocess.MyConfiguration;
 import org.colorcoding.ibas.approvalprocess.bo.approvalrequest.ApprovalRequest;
 import org.colorcoding.ibas.approvalprocess.bo.approvalrequest.IApprovalRequest;
@@ -10,6 +14,8 @@ import org.colorcoding.ibas.approvalprocess.bo.approvaltemplate.IApprovalTemplat
 import org.colorcoding.ibas.approvalprocess.bo.approvaltemplate.IApprovalTemplateStepOwner;
 import org.colorcoding.ibas.approvalprocess.data.emApprovalStepOwnerType;
 import org.colorcoding.ibas.approvalprocess.repository.BORepositoryApprovalProcess;
+import org.colorcoding.ibas.bobas.approval.ApprovalDataProxy;
+import org.colorcoding.ibas.bobas.approval.ApprovalProcessManager;
 import org.colorcoding.ibas.bobas.common.Criteria;
 import org.colorcoding.ibas.bobas.common.DateTimes;
 import org.colorcoding.ibas.bobas.common.ICondition;
@@ -20,9 +26,11 @@ import org.colorcoding.ibas.bobas.data.emApprovalStatus;
 import org.colorcoding.ibas.bobas.data.emConditionOperation;
 import org.colorcoding.ibas.bobas.data.emConditionRelationship;
 import org.colorcoding.ibas.bobas.data.emYesNo;
+import org.colorcoding.ibas.bobas.db.DbTransaction;
 import org.colorcoding.ibas.bobas.organization.InvalidAuthorizationException;
 import org.colorcoding.ibas.bobas.organization.OrganizationFactory;
 import org.colorcoding.ibas.bobas.organization.OrganizationManager;
+import org.colorcoding.ibas.bobas.repository.ITransaction;
 import org.colorcoding.ibas.initialfantasy.bo.organization.IUser;
 import org.colorcoding.ibas.initialfantasy.bo.organization.User;
 import org.colorcoding.ibas.initialfantasy.repository.BORepositoryInitialFantasyShell;
@@ -243,6 +251,46 @@ public class TestApprovalProcess extends TestCase {
 				assertEquals("审批请求没有被取消。", approvalRequest.getApprovalStatus(), emApprovalStatus.CANCELLED);
 			}
 		}
+	}
+
+	public void testLoadProcessDataAfterReturn() throws Exception {
+		Connection connection = (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+				new Class<?>[] { Connection.class }, (proxy, method, args) -> {
+					throw new UnsupportedOperationException(method.getName());
+				});
+		DbTransaction transaction = new DbTransaction(connection);
+		ApprovalProcessManager manager = new org.colorcoding.ibas.bobas.approval.initial.ApprovalProcessManager();
+		Method setTransaction = ApprovalProcessManager.class.getDeclaredMethod("setTransaction", ITransaction.class);
+		setTransaction.setAccessible(true);
+		setTransaction.invoke(manager, transaction);
+		ApprovalDataProxy data = new ApprovalDataProxy();
+		data.setIdentifiers("{[TEST].[DocEntry = 37]}");
+
+		ApprovalRequest approved = new ApprovalRequest();
+		approved.setBOKeys(data.getIdentifiers());
+		approved.setObjectKey(1);
+		approved.setApprovalStatus(emApprovalStatus.APPROVED);
+		approved.markOld();
+		transaction.cache(approved);
+		assertSame(approved, manager.loadProcessData(data));
+
+		ApprovalRequest returned = new ApprovalRequest();
+		returned.setBOKeys(data.getIdentifiers());
+		returned.setObjectKey(2);
+		returned.setApprovalStatus(emApprovalStatus.RETURNED);
+		returned.setActivated(emYesNo.NO);
+		returned.markOld();
+		transaction.cache(returned);
+		data.setApprovalStatus(emApprovalStatus.RETURNED);
+		assertNull(manager.loadProcessData(data));
+
+		ApprovalRequest processing = new ApprovalRequest();
+		processing.setBOKeys(data.getIdentifiers());
+		processing.setObjectKey(3);
+		processing.setApprovalStatus(emApprovalStatus.PROCESSING);
+		processing.markOld();
+		transaction.cache(processing);
+		assertSame(processing, manager.loadProcessData(data));
 	}
 
 }
